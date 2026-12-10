@@ -1,0 +1,576 @@
+local genv = (getgenv and getgenv()) or _G
+
+local prev = genv.__triggerbot
+if type(prev) == "table" and type(prev.Unload) == "function" then
+	pcall(prev.Unload)
+end
+genv.__triggerbot = nil
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local SoundService = game:GetService("SoundService")
+local StarterGui = game:GetService("StarterGui")
+
+repeat task.wait() until Players.LocalPlayer
+local LocalPlayer = Players.LocalPlayer
+
+-- ===================== CONFIG =====================
+local Config = {
+	WhitelistEnabled = true,
+	-- [2202941266] = true,
+	Whitelist = {
+		[512600056] = true,
+		[2202941266] = true,
+	},
+
+	SoundId = "rbxassetid://170765130",
+	DenySoundId = "rbxassetid://170765130",
+	DenyTitle = "Whitelist",
+	DenyText = "No estas en la whitelist.",
+	DenyDuration = 5,
+	KeybindDelay = 1.8,
+
+	Enabled = true,
+	Debug = false,
+
+	ToggleKey = Enum.KeyCode.T,
+	UnloadKey = Enum.KeyCode.Q,
+
+	WeaponCheck = true,
+	UnknownToolFires = false,
+
+	ExtraFirearms = {
+		-- "lightshow",
+	},
+	ExtraMelee = {
+		-- "stockingstuffer",
+	},
+
+	MaxDistance = 300,
+	MaxRaycastSteps = 12,
+	HeadOnly = false,
+	IgnoreAccessories = true,
+	TeamGrace = 1.0,
+	TeamCache = 0.2,
+
+	ReactionMin = 0.03,
+	ReactionMax = 0.05,
+	LostGrace = 0.03,
+	CooldownMin = 0.04,
+	CooldownMax = 0.06,
+	HoldMin = 0.04,
+	HoldMax = 0.06,
+}
+-- ==================================================
+
+local function sendNotif(title, text, duration)
+	pcall(function()
+		StarterGui:SetCore("SendNotification", {
+			Title = title,
+			Text = text,
+			Duration = duration or 4,
+		})
+	end)
+end
+
+local function playSound(soundId)
+	if not soundId or soundId == "" then return end
+	pcall(function()
+		local sound = Instance.new("Sound")
+		sound.SoundId = soundId
+		sound.Parent = SoundService
+		sound:Play()
+		task.delay(6, function()
+			pcall(function() sound:Destroy() end)
+		end)
+	end)
+end
+
+local function IsWhitelisted(plr)
+	if not Config.WhitelistEnabled then return true end
+	if not plr or type(Config.Whitelist) ~= "table" then return false end
+
+	local targetId = tonumber(plr.UserId)
+	if not targetId then return false end
+
+	if Config.Whitelist[targetId] == true then
+		return true
+	end
+
+	for k, v in pairs(Config.Whitelist) do
+		if v == true and tonumber(k) == targetId then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function main()
+	task.wait(2)
+	playSound(Config.SoundId)
+	task.wait()
+	sendNotif("Whitelist", "Checking...", 5)
+	task.wait(1.2)
+
+	if not IsWhitelisted(LocalPlayer) then
+		playSound(Config.DenySoundId)
+		task.wait()
+		sendNotif(Config.DenyTitle, Config.DenyText, Config.DenyDuration)
+		return
+	end
+
+	local displayName = LocalPlayer.DisplayName ~= "" and LocalPlayer.DisplayName or LocalPlayer.Name
+	sendNotif("Welcome", displayName, 4)
+
+	task.spawn(function()
+		task.wait(Config.KeybindDelay)
+		sendNotif("Keybinds", "T = prender/apagar | Q = borrar todo rastro", 5)
+	end)
+
+	local Connections = {}
+	local mouseDown = false
+	local windowFocused = true
+	local unloaded = false
+
+	local acquiredAt, acquiredTarget, lostAt = nil, nil, nil
+	local reactionDelay = 0
+	local lastShotAt = 0
+	local nextCooldown = 0
+	local firing = false
+
+	local prevT, prevQ = false, false
+
+	local function rand(a, b)
+		return a + math.random() * (b - a)
+	end
+
+	local function getFn(name)
+		local ok, f = pcall(function()
+			return genv[name]
+		end)
+		if ok and type(f) == "function" then return f end
+		return nil
+	end
+
+	local press = getFn("mouse1press")
+	local release = getFn("mouse1release")
+	local click = getFn("mouse1click")
+
+	local vim = nil
+	if not ((press and release) or click) then
+		pcall(function() vim = game:GetService("VirtualInputManager") end)
+	end
+
+	local function releaseMouse()
+		if mouseDown and release then
+			pcall(release)
+		end
+		mouseDown = false
+	end
+
+	local function fire()
+		if firing then return end
+		firing = true
+		local hold = rand(Config.HoldMin, Config.HoldMax)
+		task.spawn(function()
+			if press and release then
+				pcall(press)
+				mouseDown = true
+				task.wait(hold)
+				releaseMouse()
+			elseif click then
+				pcall(click)
+			elseif vim then
+				local m = UserInputService:GetMouseLocation()
+				pcall(function() vim:SendMouseButtonEvent(m.X, m.Y, 0, true, game, 0) end)
+				task.wait(hold)
+				pcall(function() vim:SendMouseButtonEvent(m.X, m.Y, 0, false, game, 0) end)
+			end
+			lastShotAt = os.clock()
+			nextCooldown = rand(Config.CooldownMin, Config.CooldownMax)
+			firing = false
+		end)
+	end
+
+	-- ===================== VIVO =====================
+	local function IsAlive(character)
+		if not character or not character:IsDescendantOf(Workspace) then return false end
+		local hum = character:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then return false end
+		return character:FindFirstChild("HumanoidRootPart") ~= nil
+	end
+
+	-- ===================== ARMA EN MANO =====================
+	local FIREARM_WORDS = {
+		"gun", "rifle", "sniper", "pistol", "shotgun", "smg", "revolver", "carbine",
+		"launcher", "musket", "blaster", "railgun", "minigun", "machinegun", "handgun",
+		"magnum", "uzi", "deagle", "glock", "ak47", "m4a1", "mp5", "p90", "scar", "awp",
+		"cannon", "flamethrower", "rocket", "rpg", "shot", "bullet", "crossbow", "taser",
+		"dmr", "lmg", "gauss", "plasma", "laser", "raygun", "firearm", "ranged", "projectile",
+	}
+
+	local MELEE_WORDS = {
+		"knife", "dagger", "karambit", "blade", "sword", "katana", "axe", "pickaxe",
+		"hatchet", "hammer", "club", "scythe", "spear", "lance", "spike", "anchor",
+		"swatter", "wrench", "crowbar", "shank", "stiletto", "cleaver", "machete",
+		"sickle", "glaive", "halberd", "trident", "staff", "whip", "chain", "fist",
+		"punch", "knuckle", "claw", "baton", "mallet", "shovel", "pitchfork", "sledge",
+		"melee", "swing", "slash", "stab",
+	}
+
+	local GUN_PARTS = {
+		"muzzle", "barrel", "scope", "suppressor", "silencer", "magazine",
+		"ammo", "firepoint", "bullet", "shell", "casing", "chamber", "recoil",
+		"sight", "hitscan", "projectile", "breech", "slide", "grip", "stock",
+	}
+
+	local MELEE_PARTS = {
+		"blade", "edge", "hilt", "guard", "sheath", "pommel",
+	}
+
+	local function normalize(s)
+		s = s:gsub("(%l)(%u)", "%1 %2")
+		s = s:gsub("(%u)(%u%l)", "%1 %2")
+		s = s:gsub("[^%w]+", " ")
+		return " " .. s:lower() .. " "
+	end
+
+	local function containsAny(norm, list)
+		for _, kw in ipairs(list) do
+			if norm:find(kw, 1, true) then return kw end
+		end
+		return nil
+	end
+
+	local toolClass = {}
+
+	local function scoreDescendants(tool)
+		local gun, melee = 0, 0
+
+		local okDesc, descendants = pcall(function() return tool:GetDescendants() end)
+		if not okDesc or not descendants then
+			return gun, melee
+		end
+
+		local scanned = 0
+		for _, d in ipairs(descendants) do
+			scanned = scanned + 1
+			if scanned > 300 then break end
+
+			local norm = normalize(d.Name)
+
+			if containsAny(norm, GUN_PARTS) then
+				gun = gun + 3
+			elseif containsAny(norm, MELEE_PARTS) then
+				melee = melee + 3
+			elseif containsAny(norm, FIREARM_WORDS) then
+				gun = gun + 2
+			elseif containsAny(norm, MELEE_WORDS) then
+				melee = melee + 2
+			end
+
+			if d:IsA("ValueBase") and type(d.Value) == "string" then
+				local vnorm = normalize(d.Value)
+				if containsAny(vnorm, FIREARM_WORDS) then
+					gun = gun + 2
+				end
+				if containsAny(vnorm, MELEE_WORDS) then
+					melee = melee + 2
+				end
+			end
+
+			if d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Fire") then
+				if norm:find("flash") or norm:find("muzzle") or norm:find("smoke")
+					or norm:find("spark") or norm:find("fire") then
+					gun = gun + 2
+				end
+			elseif d:IsA("Trail") then
+				melee = melee + 1
+			end
+		end
+
+		return gun, melee
+	end
+
+	local function classifyTool(tool)
+		if not tool then return "none" end
+		local cached = toolClass[tool]
+		if cached then return cached end
+
+		local lowerName = tool.Name:lower()
+		local normName = normalize(tool.Name)
+
+		local function finish(cls)
+			toolClass[tool] = cls
+			return cls
+		end
+
+		for _, kw in ipairs(Config.ExtraFirearms) do
+			if lowerName:find(kw:lower(), 1, true) then
+				return finish("firearm")
+			end
+		end
+		for _, kw in ipairs(Config.ExtraMelee) do
+			if lowerName:find(kw:lower(), 1, true) then
+				return finish("melee")
+			end
+		end
+
+		if containsAny(normName, FIREARM_WORDS) then return finish("firearm") end
+		if containsAny(normName, MELEE_WORDS) then return finish("melee") end
+
+		local tip = tool.ToolTip
+		if type(tip) == "string" and #tip > 0 then
+			if containsAny(normalize(tip), FIREARM_WORDS) then return finish("firearm") end
+			if containsAny(normalize(tip), MELEE_WORDS) then return finish("melee") end
+		end
+
+		local okAttrs, attrs = pcall(function() return tool:GetAttributes() end)
+		if okAttrs and attrs then
+			for _, v in pairs(attrs) do
+				if type(v) == "string" and #v > 0 then
+					if containsAny(normalize(v), FIREARM_WORDS) then return finish("firearm") end
+					if containsAny(normalize(v), MELEE_WORDS) then return finish("melee") end
+				end
+			end
+		end
+
+		local gun, melee = scoreDescendants(tool)
+		if gun >= 3 and gun > melee then
+			return finish("firearm")
+		elseif melee >= 3 and melee > gun then
+			return finish("melee")
+		end
+
+		toolClass[tool] = "unknown"
+		return "unknown"
+	end
+
+	local function GetHeldTool()
+		local char = LocalPlayer.Character
+		if not char then return nil end
+		return char:FindFirstChildOfClass("Tool")
+	end
+
+	local function WeaponAllowsFire()
+		if not Config.WeaponCheck then return true end
+		local tool = GetHeldTool()
+		if not tool then return false end
+		local cls = classifyTool(tool)
+		if cls == "firearm" then return true end
+		if cls == "unknown" then return Config.UnknownToolFires end
+		return false
+	end
+
+	-- ===================== EQUIPO =====================
+	local seen = {}
+	local teamCache = {}
+
+	local function TeamOf(plr)
+		if plr == LocalPlayer then return "ally" end
+
+		local now = os.clock()
+		local c = teamCache[plr]
+		if c and now - c.at < Config.TeamCache then
+			return c.value
+		end
+
+		local value = nil
+		local char = plr.Character
+		if char and char:IsDescendantOf(Workspace) then
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			if hrp then
+				if hrp:FindFirstChild("TeammateIconPart") then
+					value = "ally"
+				elseif hrp:FindFirstChild("HeadTag") then
+					local rec = seen[plr]
+					if rec and rec.char == char and now - rec.at >= Config.TeamGrace then
+						value = "enemy"
+					end
+				end
+			end
+		end
+
+		teamCache[plr] = { at = now, value = value }
+		return value
+	end
+
+	local function TrackSpawn(plr)
+		local char = plr.Character
+		if not char then
+			seen[plr] = nil
+			return
+		end
+		local rec = seen[plr]
+		if not rec or rec.char ~= char then
+			seen[plr] = { char = char, at = os.clock() }
+		end
+	end
+
+	local function PlayerFromPart(part)
+		local inst = part
+		while inst and inst ~= Workspace do
+			local plr = Players:GetPlayerFromCharacter(inst)
+			if plr then return plr, inst end
+			inst = inst.Parent
+		end
+		return nil, nil
+	end
+
+	-- ===================== TRIGGERBOT =====================
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.IgnoreWater = true
+
+	local function GetAimPoint(cam)
+		if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
+			local s = cam.ViewportSize
+			return Vector2.new(s.X / 2, s.Y / 2)
+		end
+		return UserInputService:GetMouseLocation()
+	end
+
+	local function CastAtCrosshair(origin, dir, myChar)
+		local exclude = { myChar }
+		local steps = Config.MaxRaycastSteps or 12
+		for _ = 1, steps do
+			rayParams.FilterDescendantsInstances = exclude
+			local r = Workspace:Raycast(origin, dir, rayParams)
+			if not r then return nil end
+			local inst = r.Instance
+
+			if inst.Name == "TeammateIconPart" then
+				table.insert(exclude, inst)
+			elseif Config.IgnoreAccessories and inst:FindFirstAncestorOfClass("Accessory") then
+				table.insert(exclude, inst)
+			elseif inst:IsDescendantOf(myChar) then
+				table.insert(exclude, inst)
+			else
+				return r
+			end
+		end
+		return nil
+	end
+
+	local function IsHeadHit(part, char)
+		if not part or not char then return false end
+		if part.Name == "Head" then return true end
+		local head = char:FindFirstChild("Head")
+		if head and part:IsDescendantOf(head) then return true end
+		return false
+	end
+
+	local function GetTargetUnderCrosshair()
+		if not WeaponAllowsFire() then return nil end
+
+		local myChar = LocalPlayer.Character
+		local cam = Workspace.CurrentCamera
+		if not cam or not myChar or not IsAlive(myChar) then return nil end
+
+		local p = GetAimPoint(cam)
+		local ray = cam:ViewportPointToRay(p.X, p.Y)
+		local result = CastAtCrosshair(ray.Origin, ray.Direction * Config.MaxDistance, myChar)
+		if not result then return nil end
+
+		local plr, char = PlayerFromPart(result.Instance)
+		if not plr or plr == LocalPlayer then return nil end
+		if not IsAlive(char) then return nil end
+		if TeamOf(plr) ~= "enemy" then return nil end
+		if Config.HeadOnly and not IsHeadHit(result.Instance, char) then return nil end
+		return plr, result.Instance.Name
+	end
+
+	-- ===================== CICLO =====================
+	local function Unload()
+		if unloaded then return end
+		unloaded = true
+		Config.Enabled = false
+		for _, c in ipairs(Connections) do
+			pcall(function() c:Disconnect() end)
+		end
+		table.clear(Connections)
+		table.clear(toolClass)
+		table.clear(teamCache)
+		table.clear(seen)
+		acquiredAt, acquiredTarget, lostAt = nil, nil, nil
+		releaseMouse()
+		if genv.__triggerbot then
+			genv.__triggerbot = nil
+		end
+	end
+
+	genv.__triggerbot = { Unload = Unload }
+
+	table.insert(Connections, UserInputService.WindowFocused:Connect(function()
+		windowFocused = true
+	end))
+
+	table.insert(Connections, UserInputService.WindowFocusReleased:Connect(function()
+		windowFocused = false
+		acquiredAt, acquiredTarget, lostAt = nil, nil, nil
+		releaseMouse()
+	end))
+
+	table.insert(Connections, Players.PlayerRemoving:Connect(function(plr)
+		teamCache[plr] = nil
+		seen[plr] = nil
+	end))
+
+	table.insert(Connections, RunService.PreSimulation:Connect(function()
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer then
+				TrackSpawn(plr)
+			end
+		end
+	end))
+
+	table.insert(Connections, RunService.RenderStepped:Connect(function()
+		local typing = UserInputService:GetFocusedTextBox() ~= nil
+		local t = (not typing) and UserInputService:IsKeyDown(Config.ToggleKey)
+		local q = (not typing) and UserInputService:IsKeyDown(Config.UnloadKey)
+
+		if t and not prevT then
+			Config.Enabled = not Config.Enabled
+			acquiredAt, acquiredTarget, lostAt = nil, nil, nil
+			if not Config.Enabled then releaseMouse() end
+		end
+		if q and not prevQ then
+			prevT, prevQ = t, q
+			Unload()
+			return
+		end
+		prevT, prevQ = t, q
+
+		if not Config.Enabled then return end
+		if not windowFocused then return end
+		if typing then return end
+
+		local target = GetTargetUnderCrosshair()
+		if not target then
+			if acquiredAt then
+				lostAt = lostAt or os.clock()
+				if os.clock() - lostAt > Config.LostGrace then
+					acquiredAt, acquiredTarget, lostAt = nil, nil, nil
+				end
+			end
+			return
+		end
+		lostAt = nil
+
+		local now = os.clock()
+		if acquiredTarget ~= target then
+			acquiredTarget = target
+			acquiredAt = now
+			reactionDelay = rand(Config.ReactionMin, Config.ReactionMax)
+		end
+
+		if now - acquiredAt >= reactionDelay and now - lastShotAt >= nextCooldown then
+			fire()
+		end
+	end))
+end
+
+pcall(main)
