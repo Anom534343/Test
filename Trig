@@ -23,6 +23,7 @@ local Config = {
 	Whitelist = {
 		[512600056] = true,
 		[2202941266] = true,
+        [2013571645] = true,
 	},
 
 	SoundId = "rbxassetid://170765130",
