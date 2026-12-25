@@ -20,7 +20,7 @@ local Config = {
 	},
 	SoundId = "rbxassetid://170765130",
 	DenySoundId = "rbxassetid://170765130",
-	DenyTitle = "Whitelist 4",
+	DenyTitle = "Whitelist",
 	DenyText = "No estas en la whitelist.",
 	DenyDuration = 5,
 	KeybindDelay = 1.8,
@@ -774,7 +774,7 @@ local function main()
 
 	playSound(Config.SoundId)
 	task.wait()
-	notify("Whitelist 4", "Checking...", 5)
+	notify("Whitelist", "Checking...", 5)
 	task.wait(1.2)
 
 	if not isWhitelisted(LocalPlayer) then
