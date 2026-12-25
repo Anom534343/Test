@@ -27,7 +27,7 @@ local Config = {
 
 	SoundId = "rbxassetid://170765130",
 	DenySoundId = "rbxassetid://170765130",
-	DenyTitle = "Whitelist 2",
+	DenyTitle = "Whitelist 3",
 	DenyText = "No estas en la whitelist.",
 	DenyDuration = 5,
 	KeybindDelay = 1.8,
@@ -36,7 +36,7 @@ local Config = {
 	Debug = false,
 
 	ToggleKey = Enum.KeyCode.T,
-	UnloadKey = Enum.KeyCode.Q,
+	UnloadKey = Enum.KeyCode.Minus,
 
 	WeaponCheck = true,
 	UnknownToolFires = true,  -- cambiado: antes bloqueaba skins no reconocidas (Bug 2)
@@ -111,7 +111,7 @@ local function main()
 
 	task.spawn(function()
 		task.wait(Config.KeybindDelay)
-		sendNotif("Keybinds", "T = prender/apagar | Q = borrar todo rastro", 5)
+		sendNotif("Keybinds", "T = prender/apagar | - = borrar todo rastro", 5)
 	end)
 
 	local Connections = {}
@@ -126,6 +126,7 @@ local function main()
 	local firing = false
 
 	local prevT, prevQ = false, false
+	local typingUntil = 0
 
 	local function rand(a, b)
 		if a >= b then return a end
@@ -445,9 +446,21 @@ local function main()
 	end))
 
 	table.insert(Connections, RunService.RenderStepped:Connect(function()
-		local typing = UserInputService:GetFocusedTextBox() ~= nil
-		local t = (not typing) and UserInputService:IsKeyDown(Config.ToggleKey)
-		local q = (not typing) and UserInputService:IsKeyDown(Config.UnloadKey)
+		local now0 = os.clock()
+		if UserInputService:GetFocusedTextBox() then
+			typingUntil = now0 + 0.35
+		end
+		local typing = now0 < typingUntil
+
+		if typing then
+			prevT, prevQ = true, true
+			acquiredAt, acquiredTarget, lostAt = nil, nil, nil
+			releaseMouse()
+			return
+		end
+
+		local t = UserInputService:IsKeyDown(Config.ToggleKey)
+		local q = UserInputService:IsKeyDown(Config.UnloadKey)
 
 		if t and not prevT then
 			Config.Enabled = not Config.Enabled
@@ -463,7 +476,6 @@ local function main()
 
 		if not Config.Enabled then return end
 		if not windowFocused then return end
-		if typing then return end
 
 		local target = GetTargetUnderCrosshair()
 		if not target then
