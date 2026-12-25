@@ -27,7 +27,7 @@ local Config = {
 
 	SoundId = "rbxassetid://170765130",
 	DenySoundId = "rbxassetid://170765130",
-	DenyTitle = "Whitelist 3",
+	DenyTitle = "Whitelist 4",
 	DenyText = "No estas en la whitelist.",
 	DenyDuration = 5,
 	KeybindDelay = 1.8,
@@ -36,7 +36,7 @@ local Config = {
 	Debug = false,
 
 	ToggleKey = Enum.KeyCode.T,
-	UnloadKey = Enum.KeyCode.Minus,
+	UnloadKeys = { Enum.KeyCode.Minus, Enum.KeyCode.KeypadMinus },
 
 	WeaponCheck = true,
 	UnknownToolFires = true,  -- cambiado: antes bloqueaba skins no reconocidas (Bug 2)
@@ -96,7 +96,7 @@ local function main()
 	task.wait(2)
 	playSound(Config.SoundId)
 	task.wait()
-	sendNotif("Whitelist 3", "Checking...", 5)
+	sendNotif("Whitelist 4", "Checking...", 5)
 	task.wait(1.2)
 
 	if not IsWhitelisted(LocalPlayer) then
@@ -460,7 +460,10 @@ local function main()
 		end
 
 		local t = UserInputService:IsKeyDown(Config.ToggleKey)
-		local q = UserInputService:IsKeyDown(Config.UnloadKey)
+		local q = false
+		for _, k in ipairs(Config.UnloadKeys) do
+			if UserInputService:IsKeyDown(k) then q = true break end
+		end
 
 		if t and not prevT then
 			Config.Enabled = not Config.Enabled
