@@ -96,7 +96,7 @@ local function main()
 	task.wait(2)
 	playSound(Config.SoundId)
 	task.wait()
-	sendNotif("Whitelist 2", "Checking...", 5)
+	sendNotif("Whitelist 3", "Checking...", 5)
 	task.wait(1.2)
 
 	if not IsWhitelisted(LocalPlayer) then
